@@ -1,0 +1,12 @@
+{
+  "notifications": [
+    {
+      "id": "weekday-greeting",
+      "target": "测试联系人",
+      "message": "早上好，这是一条专用测试账号的定时测试消息。",
+      "cron": "0 9 * * 1-5",
+      "timezone": "Asia/Shanghai",
+      "enabled": true
+    }
+  ]
+}

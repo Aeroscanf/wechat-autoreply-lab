@@ -1,0 +1,27 @@
+{
+  "reply": {
+    "rules": [
+      {
+        "name": "test-contact-greeting",
+        "priority": 100,
+        "conversation_ids": [
+          "测试联系人"
+        ],
+        "keywords": [
+          "你好",
+          "在吗"
+        ],
+        "reply_text": "你好，我已收到消息，稍后回复你。"
+      },
+      {
+        "name": "availability-question",
+        "priority": 50,
+        "keywords": [
+          "什么时候",
+          "有空"
+        ],
+        "reply_text": "我会确认时间后尽快回复。"
+      }
+    ]
+  }
+}

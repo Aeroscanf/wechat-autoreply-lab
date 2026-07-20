@@ -1,0 +1,30 @@
+{
+  "runtime": {
+    "dry_run": true,
+    "timezone": "Asia/Shanghai",
+    "poll_interval_seconds": 3
+  },
+  "adapter": {
+    "kind": "windows_wechat_ui",
+    "window_title": "微信"
+  },
+  "reply": {
+    "whitelist": [
+      "测试联系人",
+      "测试群"
+    ],
+    "cooldown_seconds": 60,
+    "default_reply": "收到，我会尽快回复你。",
+    "max_reply_characters": 400
+  },
+  "llm": {
+    "enabled": false,
+    "api_key_env": "WECHAT_AUTOREPLY_LLM_API_KEY",
+    "base_url_env": "WECHAT_AUTOREPLY_LLM_BASE_URL",
+    "model_env": "WECHAT_AUTOREPLY_LLM_MODEL"
+  },
+  "storage": {
+    "database_path": "data/wechat_autoreply.db",
+    "audit_retention_days": 7
+  }
+}

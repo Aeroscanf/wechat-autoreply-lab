@@ -1,0 +1,157 @@
+"""Command-line control surface for the local, fail-closed assistant."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import time
+from collections.abc import Sequence
+from dataclasses import replace
+from pathlib import Path
+
+from wechat_autoreply.adapters.fake import InMemoryChatAdapter
+from wechat_autoreply.adapters.windows_wechat import (
+    WindowsWeChatAdapter,
+    WindowsWeChatSettings,
+)
+from wechat_autoreply.application.runtime import AutoReplyRuntime, require_live_send_opt_in
+from wechat_autoreply.config import ConfigurationError, load_settings
+from wechat_autoreply.infrastructure.control import RuntimeControl
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run the CLI and return a conventional process exit code."""
+
+    parser = _build_parser()
+    args = parser.parse_args(argv)
+    _configure_logging(args.verbose)
+
+    try:
+        if args.command == "pause":
+            RuntimeControl(args.control_path).set_paused(True)
+            print("自动回复已暂停。")
+            return 0
+        if args.command == "resume":
+            RuntimeControl(args.control_path).set_paused(False)
+            print("自动回复已恢复；请确认仍处于 dry_run。")
+            return 0
+        if args.command == "status":
+            paused = RuntimeControl(args.control_path).is_paused()
+            print(json.dumps({"paused": paused}, ensure_ascii=False))
+            return 0
+        return _run(args)
+    except ConfigurationError as error:
+        parser.error(str(error))
+    except KeyboardInterrupt:
+        print("\n已安全停止。")
+        return 0
+    return 2  # pragma: no cover - argparse and branches always return earlier
+
+
+def _run(args: argparse.Namespace) -> int:
+    _load_dotenv(args.env_file)
+    settings = load_settings(args.settings, args.rules, args.notifications)
+    if args.adapter is not None:
+        settings = replace(settings, adapter=replace(settings.adapter, kind=args.adapter))
+    require_live_send_opt_in(settings)
+    adapter = _build_adapter(settings)
+    runtime = AutoReplyRuntime(
+        settings=settings,
+        adapter=adapter,
+        control=RuntimeControl(args.control_path),
+    )
+    if args.once:
+        _print_cycle(runtime.run_once())
+        return 0
+
+    print("本地助手已启动。按 Ctrl+C 停止；使用 `pause` 命令可立即暂停后续发送。")
+    while True:
+        _print_cycle(runtime.run_once())
+        time.sleep(settings.runtime.poll_interval_seconds)
+
+
+def _build_adapter(settings):
+    if settings.adapter.kind == "fake":
+        return InMemoryChatAdapter()
+    if settings.adapter.kind == "windows_wechat_ui":
+        return WindowsWeChatAdapter(
+            WindowsWeChatSettings(
+                window_title=settings.adapter.window_title,
+                whitelist=settings.reply.whitelist,
+                enable_live_send=not settings.runtime.dry_run,
+            )
+        )
+    raise ConfigurationError(f"unsupported adapter kind: {settings.adapter.kind}")
+
+
+def _print_cycle(result) -> None:
+    print(
+        json.dumps(
+            {
+                "paused": result.paused,
+                "reply_outcomes": [item.outcome for item in result.replies],
+                "notification_outcomes": [item.status for item in result.notifications],
+            },
+            ensure_ascii=False,
+        )
+    )
+
+
+def _load_dotenv(path: str | Path) -> None:
+    """Load uncomplicated local KEY=VALUE pairs without overwriting the shell."""
+
+    source = Path(path)
+    if not source.exists():
+        return
+    try:
+        lines = source.read_text(encoding="utf-8").splitlines()
+    except OSError as error:
+        raise ConfigurationError(f"cannot read environment file: {source}") from error
+    for number, raw_line in enumerate(lines, start=1):
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        key, separator, value = line.partition("=")
+        key = key.strip()
+        value = value.strip()
+        if not separator or not key or not key.replace("_", "").isalnum():
+            raise ConfigurationError(f"invalid environment entry in {source}:{number}")
+        if value[:1] in {"'", '"'} and value[-1:] == value[:1]:
+            value = value[1:-1]
+        os.environ.setdefault(key, value)
+
+
+def _configure_logging(verbose: bool) -> None:
+    logging.basicConfig(
+        level=logging.DEBUG if verbose else logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="wechat-autoreply",
+        description="Experimental local WeChat UI-automation assistant (dry-run by default).",
+    )
+    parser.add_argument("--verbose", action="store_true", help="show diagnostic logs")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    run = subparsers.add_parser("run", help="run one or more local poll cycles")
+    run.add_argument("--settings", default="config/settings.json")
+    run.add_argument("--rules", default="config/rules.json")
+    run.add_argument("--notifications", default="config/notifications.json")
+    run.add_argument("--env-file", default=".env")
+    run.add_argument("--control-path", default="data/runtime-control.json")
+    run.add_argument("--adapter", choices=("fake", "windows_wechat_ui"))
+    run.add_argument("--once", action="store_true", help="run a single safe cycle")
+
+    for command, help_text in (
+        ("pause", "pause all future replies and notifications"),
+        ("resume", "resume after manual verification"),
+        ("status", "show local paused state"),
+    ):
+        subparser = subparsers.add_parser(command, help=help_text)
+        subparser.add_argument("--control-path", default="data/runtime-control.json")
+    return parser
