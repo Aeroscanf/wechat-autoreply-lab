@@ -48,6 +48,8 @@ class AuditRecord:
     conversation_hash: str | None
     message_hash: str | None
     reason: str | None
+    conversation_preview: str | None = None
+    message_preview: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,6 +117,8 @@ class SQLiteStateStore:
                 )
                 """
             )
+            _add_column_if_missing(connection, "audit_log", "conversation_preview", "TEXT")
+            _add_column_if_missing(connection, "audit_log", "message_preview", "TEXT")
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS notification_runs (
@@ -195,6 +199,8 @@ class SQLiteStateStore:
         conversation_hash: str | None = None,
         message_hash: str | None = None,
         reason: str | None = None,
+        conversation_preview: str | None = None,
+        message_preview: str | None = None,
         event_at: datetime | None = None,
     ) -> AuditRecord:
         """Append metadata-only audit data and return the persisted record."""
@@ -204,6 +210,8 @@ class SQLiteStateStore:
         _require_optional_text("conversation_hash", conversation_hash)
         _require_optional_text("message_hash", message_hash)
         _require_optional_text("reason", reason)
+        _require_optional_preview("conversation_preview", conversation_preview)
+        _require_optional_preview("message_preview", message_preview)
         event_at = event_at or _utc_now()
         event_at_iso = _as_utc_iso(event_at)
 
@@ -211,8 +219,9 @@ class SQLiteStateStore:
             cursor = connection.execute(
                 """
                 INSERT INTO audit_log (
-                    event_at, event_type, outcome, conversation_hash, message_hash, reason
-                ) VALUES (?, ?, ?, ?, ?, ?)
+                    event_at, event_type, outcome, conversation_hash, message_hash, reason,
+                    conversation_preview, message_preview
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     event_at_iso,
@@ -221,6 +230,8 @@ class SQLiteStateStore:
                     conversation_hash,
                     message_hash,
                     reason,
+                    conversation_preview,
+                    message_preview,
                 ),
             )
             record_id = int(cursor.lastrowid)
@@ -233,6 +244,8 @@ class SQLiteStateStore:
             conversation_hash=conversation_hash,
             message_hash=message_hash,
             reason=reason,
+            conversation_preview=conversation_preview,
+            message_preview=message_preview,
         )
 
     def list_audit(self, *, limit: int = 100) -> list[AuditRecord]:
@@ -244,7 +257,8 @@ class SQLiteStateStore:
             rows = connection.execute(
                 """
                 SELECT id, event_at, event_type, outcome,
-                       conversation_hash, message_hash, reason
+                       conversation_hash, message_hash, reason,
+                       conversation_preview, message_preview
                 FROM audit_log
                 ORDER BY id DESC
                 LIMIT ?
@@ -357,6 +371,21 @@ class SQLiteStateStore:
             ).fetchone()
         return _notification_run_from_row(row) if row is not None else None
 
+    def list_notification_runs(self, *, limit: int = 50) -> list[NotificationRun]:
+        """List recent scheduled execution results for local console diagnostics."""
+
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+            raise ValueError("limit must be a positive integer")
+        with self._read_connection() as connection:
+            rows = connection.execute(
+                """
+                SELECT task_id, scheduled_for, status, started_at, finished_at, error_code
+                FROM notification_runs ORDER BY started_at DESC LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        return [_notification_run_from_row(row) for row in rows]
+
     def purge_expired(self, *, now: datetime | None = None) -> RetentionResult:
         """Delete dedupe, audit, and notification state outside retention."""
 
@@ -414,57 +443,6 @@ class SQLiteStateStore:
             connection.close()
 
 
-class SQLiteAuditStore(SQLiteStateStore):
-    """Application-friendly audit facade that remains independent of domain types.
-
-    The public methods accept the project's ``InboundMessage`` and
-    ``ReplyDecision`` objects by shape rather than importing them.  This keeps
-    infrastructure free of domain dependencies while still giving the worker a
-    concise API.  For concurrent workers, prefer the inherited atomic
-    :meth:`claim_message` method before any side effect; ``seen_before`` is a
-    read-only convenience and cannot provide a check-and-send guarantee alone.
-    """
-
-    def seen_before(self, message: object) -> bool:
-        """Return whether this message's content/timestamp fingerprint exists."""
-
-        dedupe_key, _, _, _ = _message_fingerprint(message)
-        return self.is_message_claimed(dedupe_key)
-
-    def record_processed(self, message: object, decision: object, sent: bool) -> bool:
-        """Persist one processed-message claim and metadata-only audit event.
-
-        Returns ``True`` only when this was the first caller to claim the
-        message.  ``sent`` records the actual adapter result, not merely the
-        policy's intention to reply.
-        """
-
-        if not isinstance(sent, bool):
-            raise TypeError("sent must be a boolean")
-        dedupe_key, conversation_hash, message_hash, received_at = _message_fingerprint(message)
-        claimed = self.claim_message(
-            dedupe_key,
-            conversation_hash=conversation_hash,
-            message_hash=message_hash,
-            received_at=received_at,
-        )
-        if not claimed:
-            return False
-
-        decision_reason = getattr(decision, "reason", None)
-        if not isinstance(decision_reason, str) or not decision_reason.strip():
-            decision_reason = type(decision).__name__
-        self.record_audit(
-            "message_processed",
-            "sent" if sent else "not_sent",
-            conversation_hash=conversation_hash,
-            message_hash=message_hash,
-            reason=decision_reason,
-            event_at=received_at,
-        )
-        return True
-
-
 def _utc_now() -> datetime:
     return datetime.now(UTC)
 
@@ -496,42 +474,20 @@ def _require_optional_text(name: str, value: str | None) -> None:
         _require_text(name, value)
 
 
-def _message_fingerprint(message: object) -> tuple[str, str, str, datetime]:
-    """Extract the stable message fields used by ``SQLiteAuditStore``.
-
-    The project domain exposes ``conversation``, ``text``, and ``received_at``;
-    the aliases make the facade usable by small adapter fakes as well.
-    """
-
-    conversation = _first_text_attribute(message, "conversation", "conversation_id")
-    content = _first_string_attribute(message, "text", "content")
-    received_at = getattr(message, "received_at", None)
-    if not isinstance(received_at, datetime):
-        raise TypeError("message.received_at must be a datetime")
-    # Validate timestamp before hashing it and make core storage's UTC rule
-    # apply uniformly to the facade.
-    _as_utc_iso(received_at)
-    return (
-        make_dedupe_key(conversation, received_at, content),
-        stable_hash(conversation),
-        stable_hash(content),
-        received_at,
-    )
+def _require_optional_preview(name: str, value: str | None) -> None:
+    if value is not None:
+        if not isinstance(value, str):
+            raise TypeError(f"{name} must be a string")
+        if len(value) > 240:
+            raise ValueError(f"{name} must be 240 characters or fewer")
 
 
-def _first_text_attribute(message: object, *names: str) -> str:
-    value = _first_string_attribute(message, *names)
-    _require_text(names[0], value)
-    return value
-
-
-def _first_string_attribute(message: object, *names: str) -> str:
-    for name in names:
-        value = getattr(message, name, None)
-        if isinstance(value, str):
-            return value
-    joined = " or ".join(f"message.{name}" for name in names)
-    raise TypeError(f"{joined} must be a string")
+def _add_column_if_missing(
+    connection: sqlite3.Connection, table: str, column: str, definition: str
+) -> None:
+    columns = {str(row["name"]) for row in connection.execute(f"PRAGMA table_info({table})")}
+    if column not in columns:
+        connection.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
 
 
 def _audit_record_from_row(row: sqlite3.Row) -> AuditRecord:
@@ -543,6 +499,8 @@ def _audit_record_from_row(row: sqlite3.Row) -> AuditRecord:
         conversation_hash=row["conversation_hash"],
         message_hash=row["message_hash"],
         reason=row["reason"],
+        conversation_preview=row["conversation_preview"],
+        message_preview=row["message_preview"],
     )
 
 

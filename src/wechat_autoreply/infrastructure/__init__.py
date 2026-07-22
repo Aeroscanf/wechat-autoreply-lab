@@ -1,5 +1,12 @@
 """Local infrastructure helpers used by the application layer."""
 
+from .console_store import (
+    ConsoleConfiguration,
+    ModelProfile,
+    NotificationSummary,
+    RuntimeProfile,
+    SQLiteConsoleStore,
+)
 from .scheduler import (
     CronExpression,
     NotificationExecutionResult,
@@ -14,7 +21,6 @@ from .storage import (
     AuditRecord,
     NotificationRun,
     RetentionResult,
-    SQLiteAuditStore,
     SQLiteStateStore,
     make_dedupe_key,
     stable_hash,
@@ -22,13 +28,17 @@ from .storage import (
 
 __all__ = [
     "AuditRecord",
+    "ConsoleConfiguration",
     "CronExpression",
     "NotificationExecutionResult",
     "NotificationRun",
+    "NotificationSummary",
     "RetentionResult",
+    "RuntimeProfile",
     "ScheduleConfigurationError",
-    "SQLiteAuditStore",
     "SQLiteStateStore",
+    "SQLiteConsoleStore",
+    "ModelProfile",
     "ScheduledNotification",
     "make_dedupe_key",
     "due_notifications",

@@ -48,6 +48,10 @@ class LLMSettings:
     api_key_env: str
     base_url_env: str
     model_env: str
+    provider: str = "custom"
+    base_url: str | None = None
+    model: str | None = None
+    credential_name: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

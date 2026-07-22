@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from wechat_autoreply.adapters.base import ChatAdapter
+from wechat_autoreply.application.llm import redact_sensitive_text
 from wechat_autoreply.application.reply_engine import ReplyEngine
 from wechat_autoreply.domain.models import InboundMessage, ReplyDecision
 from wechat_autoreply.infrastructure.alerts import LocalAlert
@@ -62,6 +63,8 @@ class AutoReplyWorker:
         dedupe_key = make_dedupe_key(message.conversation, received_at, message.text)
         conversation_hash = stable_hash(message.conversation)
         message_hash = stable_hash(message.text)
+        conversation_preview = _audit_preview(message.conversation)
+        message_preview = _audit_preview(message.text)
 
         if not self.store.claim_message(
             dedupe_key,
@@ -74,6 +77,8 @@ class AutoReplyWorker:
                 "duplicate_ignored",
                 conversation_hash=conversation_hash,
                 message_hash=message_hash,
+                conversation_preview=conversation_preview,
+                message_preview=message_preview,
             )
             return ProcessingResult(decision=None, outcome="duplicate_ignored")
 
@@ -84,6 +89,8 @@ class AutoReplyWorker:
                 decision.reason,
                 conversation_hash=conversation_hash,
                 message_hash=message_hash,
+                conversation_preview=conversation_preview,
+                message_preview=message_preview,
             )
             if decision.reason == "fallback_error":
                 self.alert.notify("云端模型不可用；已按安全策略不发送回复")
@@ -97,6 +104,8 @@ class AutoReplyWorker:
                 conversation_hash=conversation_hash,
                 message_hash=message_hash,
                 reason=decision.reason,
+                conversation_preview=conversation_preview,
+                message_preview=message_preview,
             )
             return ProcessingResult(decision=decision, outcome="paused_before_send")
         try:
@@ -112,6 +121,8 @@ class AutoReplyWorker:
             conversation_hash=conversation_hash,
             message_hash=message_hash,
             reason=decision.reason,
+            conversation_preview=conversation_preview,
+            message_preview=_audit_preview(decision.outbound_message.text),
         )
         if not sent:
             self.alert.notify("自动回复未发送；请检查微信客户端并保持自动回复暂停")
@@ -124,3 +135,9 @@ def _as_aware_utc(value: datetime) -> datetime:
     if value.tzinfo is None:
         return value.replace(tzinfo=UTC)
     return value.astimezone(UTC)
+
+
+def _audit_preview(value: str, *, limit: int = 160) -> str:
+    """Persist a short redacted trace without retaining full chat content."""
+
+    return redact_sensitive_text(" ".join(value.split()))[:limit]

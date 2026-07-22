@@ -62,18 +62,6 @@ class InboundMessage:
         if not isinstance(self.received_at, datetime):
             raise TypeError("received_at must be a datetime")
 
-    @property
-    def conversation_id(self) -> str:
-        """Alias for integrations that use an explicit identifier name."""
-
-        return self.conversation
-
-    @property
-    def content(self) -> str:
-        """Alias for integrations that use content rather than text."""
-
-        return self.text
-
 
 @dataclass(frozen=True, slots=True)
 class OutboundMessage:
@@ -89,18 +77,6 @@ class OutboundMessage:
         object.__setattr__(
             self, "in_reply_to", _optional_identifier(self.in_reply_to, "in_reply_to")
         )
-
-    @property
-    def conversation_id(self) -> str:
-        """Alias for integrations that use an explicit identifier name."""
-
-        return self.conversation
-
-    @property
-    def content(self) -> str:
-        """Alias for integrations that use content rather than text."""
-
-        return self.text
 
 
 @dataclass(frozen=True, slots=True)
@@ -228,18 +204,6 @@ class ReplyDecision:
         """Whether an adapter may attempt to deliver ``outbound_message``."""
 
         return self.action is ReplyAction.REPLY
-
-    @property
-    def outbound(self) -> OutboundMessage | None:
-        """Short alias for ``outbound_message``."""
-
-        return self.outbound_message
-
-    @property
-    def reply(self) -> OutboundMessage | None:
-        """Compatibility alias for the outbound reply, when one is allowed."""
-
-        return self.outbound_message
 
 
 __all__ = [

@@ -16,9 +16,11 @@ from wechat_autoreply.adapters.windows_wechat import (
     WindowsWeChatAdapter,
     WindowsWeChatSettings,
 )
+from wechat_autoreply.application.console_service import ConsoleService
 from wechat_autoreply.application.runtime import AutoReplyRuntime, require_live_send_opt_in
 from wechat_autoreply.config import ConfigurationError, load_settings
 from wechat_autoreply.infrastructure.control import RuntimeControl
+from wechat_autoreply.web import run_console
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -40,6 +42,32 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "status":
             paused = RuntimeControl(args.control_path).is_paused()
             print(json.dumps({"paused": paused}, ensure_ascii=False))
+            return 0
+        if args.command == "console":
+            run_console(
+                database_path=args.database_path,
+                control_path=args.control_path,
+                port=args.port,
+            )
+            return 0
+        if args.command == "import-legacy":
+            service = ConsoleService(
+                database_path=args.database_path,
+                control_path=args.control_path,
+            )
+            service.import_legacy(
+                settings_path=args.settings,
+                rules_path=args.rules,
+                notifications_path=args.notifications,
+            )
+            print("已导入第一版 JSON 配置；运行器保持暂停。")
+            return 0
+        if args.command == "diagnose":
+            service = ConsoleService(
+                database_path=args.database_path,
+                control_path=args.control_path,
+            )
+            print(json.dumps(service.health(), ensure_ascii=False, indent=2))
             return 0
         return _run(args)
     except ConfigurationError as error:
@@ -154,4 +182,21 @@ def _build_parser() -> argparse.ArgumentParser:
     ):
         subparser = subparsers.add_parser(command, help=help_text)
         subparser.add_argument("--control-path", default="data/runtime-control.json")
+    console = subparsers.add_parser("console", help="start the loopback-only operations console")
+    console.add_argument("--database-path", default="data/wechat_autoreply.db")
+    console.add_argument("--control-path", default="data/runtime-control.json")
+    console.add_argument("--port", type=int, default=8765)
+
+    legacy = subparsers.add_parser(
+        "import-legacy", help="import first-version JSON configuration into SQLite"
+    )
+    legacy.add_argument("--settings", default="config/settings.json")
+    legacy.add_argument("--rules", default="config/rules.json")
+    legacy.add_argument("--notifications", default="config/notifications.json")
+    legacy.add_argument("--database-path", default="data/wechat_autoreply.db")
+    legacy.add_argument("--control-path", default="data/runtime-control.json")
+
+    diagnose = subparsers.add_parser("diagnose", help="show local configuration health")
+    diagnose.add_argument("--database-path", default="data/wechat_autoreply.db")
+    diagnose.add_argument("--control-path", default="data/runtime-control.json")
     return parser

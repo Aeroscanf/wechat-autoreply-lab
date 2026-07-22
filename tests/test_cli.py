@@ -20,3 +20,20 @@ def test_dotenv_does_not_override_process_environment(tmp_path, monkeypatch) -> 
     _load_dotenv(dotenv)
 
     assert __import__("os").environ["TEST_VALUE"] == "from-shell"
+
+
+def test_diagnose_command_initializes_local_console_storage(tmp_path, capsys) -> None:
+    assert (
+        main(
+            [
+                "diagnose",
+                "--database-path",
+                str(tmp_path / "console.db"),
+                "--control-path",
+                str(tmp_path / "control.json"),
+            ]
+        )
+        == 0
+    )
+
+    assert '"database": true' in capsys.readouterr().out

@@ -16,6 +16,7 @@ from wechat_autoreply.config import AppSettings, ConfigurationError
 from wechat_autoreply.domain.models import GenericFallback, OutboundMessage
 from wechat_autoreply.infrastructure.alerts import LocalAlert
 from wechat_autoreply.infrastructure.control import RuntimeControl
+from wechat_autoreply.infrastructure.credentials import CredentialStore, CredentialStoreError
 from wechat_autoreply.infrastructure.scheduler import (
     NotificationExecutionResult,
     run_due_notifications,
@@ -42,11 +43,13 @@ class AutoReplyRuntime:
         adapter: ChatAdapter,
         control: RuntimeControl,
         alert: LocalAlert | None = None,
+        credential_store: CredentialStore | None = None,
     ) -> None:
         self.settings = settings
         self.adapter = adapter
         self.control = control
         self.alert = alert or LocalAlert()
+        self.credential_store = credential_store or CredentialStore()
         self._next_retention_purge_at: datetime | None = None
         self.store = SQLiteStateStore(
             settings.storage.database_path,
@@ -56,7 +59,7 @@ class AutoReplyRuntime:
             whitelist=settings.reply.whitelist,
             rules=settings.reply.rules,
             cooldown=timedelta(seconds=settings.reply.cooldown_seconds),
-            fallback=_build_fallback(settings),
+            fallback=_build_fallback(settings, credential_store=self.credential_store),
         )
         self.worker = AutoReplyWorker(
             adapter=adapter,
@@ -109,18 +112,31 @@ class _UnavailableModelFallback:
         raise RuntimeError(self.reason)
 
 
-def _build_fallback(settings: AppSettings) -> object:
+def _build_fallback(
+    settings: AppSettings, *, credential_store: CredentialStore | None = None
+) -> object:
     if not settings.llm.enabled:
         return GenericFallback(settings.reply.default_reply)
-    api_key = os.getenv(settings.llm.api_key_env)
-    base_url = os.getenv(settings.llm.base_url_env)
-    model = os.getenv(settings.llm.model_env)
+    api_key = _resolve_api_key(settings, credential_store)
+    base_url = settings.llm.base_url or os.getenv(settings.llm.base_url_env)
+    model = settings.llm.model or os.getenv(settings.llm.model_env)
     if not all((api_key, base_url, model)):
         return _UnavailableModelFallback("missing cloud model environment variables")
     client = OpenAICompatibleLLM(
         OpenAICompatibleSettings(base_url=base_url, api_key=api_key, model=model)
     )
     return LLMFallbackResponder(client)
+
+
+def _resolve_api_key(settings: AppSettings, credential_store: CredentialStore | None) -> str | None:
+    if settings.llm.credential_name and credential_store is not None:
+        try:
+            stored = credential_store.get(settings.llm.credential_name)
+        except CredentialStoreError:
+            stored = None
+        if stored:
+            return stored
+    return os.getenv(settings.llm.api_key_env)
 
 
 def require_live_send_opt_in(settings: AppSettings) -> None:
