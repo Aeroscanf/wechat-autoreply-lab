@@ -1,8 +1,7 @@
-"""Use cases backing the local operations console and CLI commands."""
+"""UI-independent operations use cases for desktop and CLI clients."""
 
 from __future__ import annotations
 
-import importlib.util
 import os
 from collections.abc import Iterable
 from dataclasses import asdict
@@ -25,7 +24,7 @@ from wechat_autoreply.infrastructure.control import RuntimeControl
 from wechat_autoreply.infrastructure.credentials import CredentialStore
 
 
-class ConsoleService:
+class OperationsService:
     """Coordinate configuration, credentials, simulation, and the single runner."""
 
     def __init__(
@@ -58,15 +57,15 @@ class ConsoleService:
             credential_available = self.credentials.is_available(model.credential_name)
         elif model.enabled:
             credential_available = bool(os.getenv(model.api_key_env))
-        adapter_ready = (
-            configuration.runtime.adapter_kind == "fake"
-            or importlib.util.find_spec("wxauto4") is not None
+        adapter_ready, adapter_detail = self._check_adapter_import(
+            configuration.runtime.adapter_kind
         )
         return {
             "database": self.store.database_healthy(),
             "adapter": {
                 "kind": configuration.runtime.adapter_kind,
                 "backend_installed": adapter_ready,
+                "detail": adapter_detail,
                 "dry_run": configuration.runtime.dry_run,
             },
             "model": {
@@ -83,12 +82,13 @@ class ConsoleService:
         configuration = self.store.load_configuration()
         if not configuration.whitelist:
             raise ValueError("add at least one exact allowlisted conversation before starting")
-        if (
-            configuration.runtime.adapter_kind == "windows_wechat_ui"
-            and importlib.util.find_spec("wxauto4") is None
-        ):
+        adapter_ready, adapter_detail = self._check_adapter_import(
+            configuration.runtime.adapter_kind
+        )
+        if not adapter_ready:
             raise ValueError(
-                "wxauto4 is not installed; use the fake adapter or install the Windows extra"
+                "Windows adapter imports are unavailable; use the fake adapter or install "
+                f"the Windows extra ({adapter_detail})"
             )
         self._validate_model(configuration)
         return self.runner.start()
@@ -282,6 +282,24 @@ class ConsoleService:
     def _credential_available(self, reference: str | None) -> bool:
         return bool(reference and self.credentials.is_available(reference))
 
+    @staticmethod
+    def _check_adapter_import(adapter_kind: str) -> tuple[bool, str]:
+        """Verify importability without attaching to, or controlling, WeChat."""
+
+        if adapter_kind == "fake":
+            return True, "fake adapter selected"
+        if adapter_kind != "windows_wechat_ui":
+            return False, "unknown adapter kind"
+        try:
+            from wechat_autoreply.adapters.windows_wechat import _prepare_comtypes_generation_cache
+
+            _prepare_comtypes_generation_cache()
+            import comtypes  # noqa: F401
+            from wxauto4 import WeChat  # noqa: F401
+        except Exception as error:  # import probes must never initialize or break the GUI
+            return False, type(error).__name__
+        return True, "wxauto4 and comtypes imported; WeChat was not attached"
+
 
 def _model_to_dict(profile, *, credential_available: bool) -> dict[str, object]:
     return {
@@ -330,4 +348,6 @@ def _as_int(values: dict[str, object], key: str) -> int:
     return value
 
 
-__all__ = ["ConsoleService"]
+ConsoleService = OperationsService
+
+__all__ = ["ConsoleService", "OperationsService"]

@@ -1,0 +1,18 @@
+services:
+  checks:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+      QT_QPA_PLATFORM: offscreen
+    command: >-
+      bash -lc "pytest -q -p no:cacheprovider && ruff check . && ruff format --check ."
+
+  dev:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    environment:
+      QT_QPA_PLATFORM: offscreen
+    command: bash -lc "sleep infinity"

@@ -4,28 +4,31 @@ build-backend = "hatchling.build"
 
 [project]
 name = "wechat-autoreply-lab"
-version = "0.2.0"
-description = "Experimental, local Windows UI automation assistant for WeChat."
+version = "0.3.0"
+description = "Experimental local Windows desktop assistant for consented WeChat test chats."
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "MIT" }
-dependencies = [
-  "fastapi>=0.115,<1.0",
-  "jinja2>=3.1,<4.0",
-  "keyring>=25.0,<26.0",
-  "uvicorn>=0.34,<1.0",
-]
+dependencies = ["keyring>=25.0,<26.0"]
 
 [project.scripts]
 wechat-autoreply = "wechat_autoreply.cli:main"
+wechat-autoreply-gui = "wechat_autoreply.desktop.app:main"
 
 [project.optional-dependencies]
 windows = [
   "wxauto4>=41.1.2,<42; sys_platform == 'win32'",
 ]
+desktop = [
+  "PySide6-Essentials>=6.8,<7.0",
+]
+build = [
+  "pyinstaller>=6.11,<7.0",
+]
 dev = [
   "pytest>=8.3,<9.0",
   "pytest-cov>=6.0,<7.0",
+  "pytest-qt>=4.4,<5.0",
   "ruff>=0.9,<1.0",
 ]
 

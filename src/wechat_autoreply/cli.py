@@ -16,11 +16,11 @@ from wechat_autoreply.adapters.windows_wechat import (
     WindowsWeChatAdapter,
     WindowsWeChatSettings,
 )
-from wechat_autoreply.application.console_service import ConsoleService
+from wechat_autoreply.application.console_service import OperationsService
 from wechat_autoreply.application.runtime import AutoReplyRuntime, require_live_send_opt_in
 from wechat_autoreply.config import ConfigurationError, load_settings
+from wechat_autoreply.desktop.paths import ApplicationPaths
 from wechat_autoreply.infrastructure.control import RuntimeControl
-from wechat_autoreply.web import run_console
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -43,15 +43,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             paused = RuntimeControl(args.control_path).is_paused()
             print(json.dumps({"paused": paused}, ensure_ascii=False))
             return 0
-        if args.command == "console":
-            run_console(
-                database_path=args.database_path,
-                control_path=args.control_path,
-                port=args.port,
-            )
-            return 0
+        if args.command == "gui":
+            from wechat_autoreply.desktop.app import main as gui_main
+
+            return gui_main()
         if args.command == "import-legacy":
-            service = ConsoleService(
+            service = OperationsService(
                 database_path=args.database_path,
                 control_path=args.control_path,
             )
@@ -63,7 +60,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             print("已导入第一版 JSON 配置；运行器保持暂停。")
             return 0
         if args.command == "diagnose":
-            service = ConsoleService(
+            service = OperationsService(
                 database_path=args.database_path,
                 control_path=args.control_path,
             )
@@ -161,17 +158,18 @@ def _configure_logging(verbose: bool) -> None:
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="wechat-autoreply",
-        description="Experimental local WeChat UI-automation assistant (dry-run by default).",
+        description="Experimental local WeChat desktop assistant (dry-run by default).",
     )
     parser.add_argument("--verbose", action="store_true", help="show diagnostic logs")
     subparsers = parser.add_subparsers(dest="command", required=True)
+    application_paths = ApplicationPaths.default()
 
     run = subparsers.add_parser("run", help="run one or more local poll cycles")
     run.add_argument("--settings", default="config/settings.json")
     run.add_argument("--rules", default="config/rules.json")
     run.add_argument("--notifications", default="config/notifications.json")
     run.add_argument("--env-file", default=".env")
-    run.add_argument("--control-path", default="data/runtime-control.json")
+    run.add_argument("--control-path", default=str(application_paths.control_path))
     run.add_argument("--adapter", choices=("fake", "windows_wechat_ui"))
     run.add_argument("--once", action="store_true", help="run a single safe cycle")
 
@@ -181,11 +179,8 @@ def _build_parser() -> argparse.ArgumentParser:
         ("status", "show local paused state"),
     ):
         subparser = subparsers.add_parser(command, help=help_text)
-        subparser.add_argument("--control-path", default="data/runtime-control.json")
-    console = subparsers.add_parser("console", help="start the loopback-only operations console")
-    console.add_argument("--database-path", default="data/wechat_autoreply.db")
-    console.add_argument("--control-path", default="data/runtime-control.json")
-    console.add_argument("--port", type=int, default=8765)
+        subparser.add_argument("--control-path", default=str(application_paths.control_path))
+    subparsers.add_parser("gui", help="start the native desktop control application")
 
     legacy = subparsers.add_parser(
         "import-legacy", help="import first-version JSON configuration into SQLite"
@@ -193,10 +188,10 @@ def _build_parser() -> argparse.ArgumentParser:
     legacy.add_argument("--settings", default="config/settings.json")
     legacy.add_argument("--rules", default="config/rules.json")
     legacy.add_argument("--notifications", default="config/notifications.json")
-    legacy.add_argument("--database-path", default="data/wechat_autoreply.db")
-    legacy.add_argument("--control-path", default="data/runtime-control.json")
+    legacy.add_argument("--database-path", default=str(application_paths.database_path))
+    legacy.add_argument("--control-path", default=str(application_paths.control_path))
 
     diagnose = subparsers.add_parser("diagnose", help="show local configuration health")
-    diagnose.add_argument("--database-path", default="data/wechat_autoreply.db")
-    diagnose.add_argument("--control-path", default="data/runtime-control.json")
+    diagnose.add_argument("--database-path", default=str(application_paths.database_path))
+    diagnose.add_argument("--control-path", default=str(application_paths.control_path))
     return parser
