@@ -25,6 +25,7 @@ dist/
 data/*.db
 data/*.sqlite
 data/*.sqlite3
+data/*.json
 logs/
 *.log
 

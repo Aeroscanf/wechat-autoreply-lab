@@ -11,9 +11,13 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import sys
+import tempfile
+import types
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from threading import RLock
 from typing import Any, Protocol
 
@@ -147,6 +151,7 @@ class WindowsWeChatAdapter:
         if self._client is not None:
             return self._client
         try:
+            _prepare_comtypes_generation_cache()
             from wxauto4 import WeChat
         except ImportError as error:
             raise WindowsAdapterUnavailable(
@@ -258,3 +263,26 @@ def _is_success_response(response: Any) -> bool:
         return value is True
     value = getattr(response, "success", getattr(response, "ok", None))
     return value is True
+
+
+def _prepare_comtypes_generation_cache() -> None:
+    """Use a writable temp cache before wxauto4 imports ``comtypes.client``.
+
+    A system-wide Python install can make comtypes fall back to a protected
+    roaming-profile directory.  Supplying its namespace package up front keeps
+    generated COM wrappers local and avoids changing the user's AppData ACLs.
+    """
+
+    try:
+        import comtypes
+    except ImportError:
+        return
+    existing = sys.modules.get("comtypes.gen")
+    if existing is not None and getattr(existing, "__path__", None):
+        return
+    cache_path = Path(tempfile.gettempdir()) / "wechat-autoreply-lab" / "comtypes-gen"
+    cache_path.mkdir(parents=True, exist_ok=True)
+    generated = types.ModuleType("comtypes.gen")
+    generated.__path__ = [str(cache_path)]
+    sys.modules["comtypes.gen"] = generated
+    comtypes.gen = generated

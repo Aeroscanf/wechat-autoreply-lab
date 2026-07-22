@@ -21,7 +21,7 @@ wechat-autoreply = "wechat_autoreply.cli:main"
 
 [project.optional-dependencies]
 windows = [
-  "wxauto4>=4.0,<5.0; sys_platform == 'win32'",
+  "wxauto4>=41.1.2,<42; sys_platform == 'win32'",
 ]
 dev = [
   "pytest>=8.3,<9.0",
