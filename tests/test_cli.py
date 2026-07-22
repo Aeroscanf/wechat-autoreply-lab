@@ -1,4 +1,5 @@
-from wechat_autoreply.cli import _load_dotenv, main
+from wechat_autoreply.cli import _build_parser, _load_dotenv, main
+from wechat_autoreply.desktop.paths import ApplicationPaths
 
 
 def test_pause_resume_and_status_commands(tmp_path, capsys) -> None:
@@ -37,3 +38,12 @@ def test_diagnose_command_initializes_local_console_storage(tmp_path, capsys) ->
     )
 
     assert '"database": true' in capsys.readouterr().out
+
+
+def test_maintenance_commands_default_to_portable_data_directory(monkeypatch) -> None:
+    monkeypatch.delenv("WECHAT_AUTOREPLY_DATA_DIR", raising=False)
+
+    args = _build_parser().parse_args(["diagnose"])
+
+    assert args.database_path == str(ApplicationPaths.default().database_path)
+    assert args.control_path == str(ApplicationPaths.default().control_path)
