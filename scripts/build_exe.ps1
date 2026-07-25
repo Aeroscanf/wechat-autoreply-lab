@@ -29,6 +29,7 @@ if ($LASTEXITCODE -ne 0) {
     --hidden-import "pythoncom" `
     --hidden-import "pywintypes" `
     --hidden-import "win32api" `
+    --add-data "THIRD_PARTY_NOTICES.md;." `
     "src\wechat_autoreply\desktop_entry.py"
 if ($LASTEXITCODE -ne 0) {
     throw "PyInstaller did not complete successfully."
@@ -40,4 +41,7 @@ if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) {
 }
 $hash = Get-FileHash -LiteralPath $executable -Algorithm SHA256
 "$($hash.Hash)  WeChatAutoReplyLab.exe" | Set-Content -LiteralPath "$executable.sha256" -Encoding ASCII
+Copy-Item -LiteralPath (Join-Path $projectRoot "THIRD_PARTY_NOTICES.md") `
+    -Destination (Join-Path $projectRoot "dist\THIRD_PARTY_NOTICES.md") `
+    -Force
 Write-Host "Built $executable"

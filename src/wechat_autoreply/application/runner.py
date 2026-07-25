@@ -93,6 +93,7 @@ class LocalRuntimeRunner:
         )
 
     def _run(self) -> None:
+        runtime: _CycleRuntime | None = None
         try:
             runtime = self._factory()
             interval = float(runtime.settings.runtime.poll_interval_seconds)
@@ -107,6 +108,13 @@ class LocalRuntimeRunner:
             with self._lock:
                 self._last_error = type(error).__name__
         finally:
+            if runtime is not None:
+                close = getattr(runtime, "close", None)
+                if callable(close):
+                    try:
+                        close()
+                    except Exception:
+                        LOGGER.exception("local runtime adapter cleanup failed")
             with self._lock:
                 self._thread = None
 

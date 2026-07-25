@@ -38,6 +38,7 @@ class AutoReplyWorker:
         dry_run: bool = True,
         alert: LocalAlert | None = None,
         send_allowed: Callable[[], bool] | None = None,
+        adapter_failed: Callable[[], None] | None = None,
     ) -> None:
         self.adapter = adapter
         self.reply_engine = reply_engine
@@ -45,6 +46,7 @@ class AutoReplyWorker:
         self.dry_run = dry_run
         self.alert = alert or LocalAlert()
         self.send_allowed = send_allowed or (lambda: True)
+        self.adapter_failed = adapter_failed or (lambda: None)
 
     def poll_once(self) -> Sequence[ProcessingResult]:
         """Process newly observed messages exactly once within the retention window."""
@@ -52,6 +54,7 @@ class AutoReplyWorker:
         try:
             messages = self.adapter.poll_unread()
         except Exception as error:
+            self.adapter_failed()
             self.alert.notify(f"无法读取桌面微信消息：{type(error).__name__}")
             return ()
         return tuple(self.process(message) for message in messages)
@@ -60,7 +63,13 @@ class AutoReplyWorker:
         """Apply dedupe and policy, then attempt at most one send operation."""
 
         received_at = _as_aware_utc(message.received_at)
-        dedupe_key = make_dedupe_key(message.conversation, received_at, message.text)
+        dedupe_key = make_dedupe_key(
+            message.conversation,
+            received_at,
+            message.text,
+            sender=message.sender,
+            message_id=message.message_id,
+        )
         conversation_hash = stable_hash(message.conversation)
         message_hash = stable_hash(message.text)
         conversation_preview = _audit_preview(message.conversation)
@@ -112,6 +121,7 @@ class AutoReplyWorker:
             sent = self.adapter.send(decision.outbound_message, dry_run=self.dry_run)
         except Exception as error:
             sent = False
+            self.adapter_failed()
             self.alert.notify(f"自动回复发送失败：{type(error).__name__}")
 
         outcome = "dry_run" if sent and self.dry_run else "sent" if sent else "send_failed"

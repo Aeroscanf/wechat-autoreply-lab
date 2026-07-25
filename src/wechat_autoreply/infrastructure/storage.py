@@ -27,16 +27,40 @@ def stable_hash(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
-def make_dedupe_key(conversation: str, occurred_at: datetime, content: str) -> str:
+def make_dedupe_key(
+    conversation: str,
+    occurred_at: datetime,
+    content: str,
+    *,
+    sender: str | None = None,
+    message_id: str | None = None,
+    source: str = "adapter",
+) -> str:
     """Build a content-sensitive dedupe key without storing plaintext input.
 
-    ``occurred_at`` must be timezone-aware so identical messages cannot receive
-    different keys merely because the host machine has a different local zone.
+    Stable adapter message IDs take precedence.  Otherwise the key includes the
+    sender and UTC observation time, allowing legitimate repeated text while
+    still making a repeated delivery of the same observation idempotent.
     """
 
     _require_text("conversation", conversation)
     _require_text("content", content, allow_empty=True)
-    return stable_hash("\x1f".join((conversation, _as_utc_iso(occurred_at), content)))
+    _require_text("source", source)
+    if message_id:
+        _require_text("message_id", message_id)
+        return stable_hash("\x1f".join(("id", source, conversation, message_id)))
+    return stable_hash(
+        "\x1f".join(
+            (
+                "fallback",
+                source,
+                conversation,
+                sender or "",
+                _as_utc_iso(occurred_at),
+                content,
+            )
+        )
+    )
 
 
 @dataclass(frozen=True, slots=True)

@@ -68,6 +68,7 @@ class AutoReplyRuntime:
             dry_run=settings.runtime.dry_run,
             alert=self.alert,
             send_allowed=lambda: not self.control.is_paused(),
+            adapter_failed=lambda: self.control.set_paused(True),
         )
 
     def run_once(self) -> RuntimeCycleResult:
@@ -93,6 +94,11 @@ class AutoReplyRuntime:
             self.store.purge_expired(now=now)
             self._next_retention_purge_at = now + timedelta(hours=1)
         return RuntimeCycleResult(paused=False, replies=replies, notifications=notifications)
+
+    def close(self) -> None:
+        """Release the adapter even when the runner exits after an error."""
+
+        self.adapter.close()
 
     def _send_notification(self, target: str, message: str) -> None:
         if self.control.is_paused():

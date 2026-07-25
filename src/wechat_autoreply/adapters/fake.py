@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import Sequence
 
+from wechat_autoreply.adapters.base import AdapterCapabilities
 from wechat_autoreply.domain.models import InboundMessage, OutboundMessage
 
 
@@ -30,3 +31,19 @@ class InMemoryChatAdapter:
         else:
             self.sent.append(message)
         return True
+
+    def capabilities(self) -> AdapterCapabilities:
+        return AdapterCapabilities(
+            backend_name="in-memory",
+            backend_version=None,
+            available=True,
+            supports_polling=True,
+            supports_callback_listener=False,
+            supports_exact_chat=True,
+            supports_stable_message_id=True,
+            supports_online_probe=False,
+            active_mode="polling",
+        )
+
+    def close(self) -> None:
+        self._inbound.clear()

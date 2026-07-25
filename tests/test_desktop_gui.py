@@ -99,3 +99,22 @@ def test_minimize_hides_the_window_to_the_system_tray(tmp_path, qtbot, monkeypat
     window.showMinimized()
 
     qtbot.waitUntil(window.isHidden)
+
+
+def test_compatibility_check_runs_offscreen_and_displays_report(
+    tmp_path, qtbot, monkeypatch
+) -> None:
+    window = _window(tmp_path, qtbot, monkeypatch)
+    report = {
+        "compatible": True,
+        "wechat_version": "4.1.2.3",
+        "capabilities": {"active_mode": "polling_fallback"},
+        "checks": {"send_attempted": False},
+    }
+    monkeypatch.setattr(window.service, "compatibility_check", lambda _conversation: report)
+
+    window._run_compatibility()
+
+    qtbot.waitUntil(lambda: window._compatibility_thread is None)
+    assert '"send_attempted": false' in window.compatibility_result.toPlainText()
+    assert window.compatibility_button.isEnabled()

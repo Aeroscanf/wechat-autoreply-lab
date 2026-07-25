@@ -55,11 +55,20 @@ wechat-autoreply import-legacy --settings config/settings.json --rules config/ru
 wechat-autoreply pause
 wechat-autoreply resume
 wechat-autoreply status
+wechat-autoreply compat-check --json
+wechat-autoreply compat-check --conversation "专用测试会话" --json
 ```
 
 The desktop GUI has no network listener and does not connect to WeChat during startup
 or its health check. Its simulation page only evaluates rules and optional model
 fallbacks; it never reads or sends a WeChat message.
+
+The diagnostics page reports adapter capabilities without attaching to WeChat.
+An explicit WeChat 4.1 compatibility check pauses the runner and never calls the
+send API. A deep check may visibly switch to an exact allowlisted test conversation,
+reads only metadata for the report, and attempts to restore the previous chat.
+`wxauto4 41.1.2` currently has no callback API, so
+`polling_fallback / callback_api_unavailable` is the expected safe status.
 
 ## Container development
 
@@ -109,6 +118,8 @@ Windows host (not in Docker):
 
 It creates `dist\\WeChatAutoReplyLab.exe` and
 `dist\\WeChatAutoReplyLab.exe.sha256`. No installer or code signing is generated.
+Review [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) before redistributing it;
+in particular, the installed `wxauto4` package does not declare a license.
 
 ## Verification
 

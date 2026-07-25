@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from wechat_autoreply.infrastructure.storage import SQLiteStateStore
+from wechat_autoreply.infrastructure.storage import SQLiteStateStore, make_dedupe_key
 
 
 def test_message_claim_is_idempotent() -> None:
@@ -22,6 +22,27 @@ def test_message_claim_is_idempotent() -> None:
         )
         assert not store.claim_message("dedupe-key", claimed_at=observed_at)
         assert store.is_message_claimed("dedupe-key")
+
+
+def test_stable_message_ids_allow_identical_text_as_distinct_messages() -> None:
+    observed_at = datetime(2025, 1, 1, tzinfo=UTC)
+
+    first = make_dedupe_key(
+        "chat",
+        observed_at,
+        "same",
+        sender="Alice",
+        message_id="message-1",
+    )
+    second = make_dedupe_key(
+        "chat",
+        observed_at,
+        "same",
+        sender="Alice",
+        message_id="message-2",
+    )
+
+    assert first != second
 
 
 def test_notification_run_cannot_be_claimed_or_completed_twice() -> None:

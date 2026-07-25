@@ -8,6 +8,11 @@ from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from wechat_autoreply.adapters.windows_wechat import (
+    WindowsWeChatAdapter,
+    WindowsWeChatSettings,
+    probe_windows_backend,
+)
 from wechat_autoreply.application.llm import OpenAICompatibleSettings
 from wechat_autoreply.application.reply_engine import ReplyEngine
 from wechat_autoreply.application.runner import LocalRuntimeRunner
@@ -57,15 +62,13 @@ class OperationsService:
             credential_available = self.credentials.is_available(model.credential_name)
         elif model.enabled:
             credential_available = bool(os.getenv(model.api_key_env))
-        adapter_ready, adapter_detail = self._check_adapter_import(
-            configuration.runtime.adapter_kind
-        )
+        adapter_capabilities = self.adapter_capabilities(configuration.runtime.adapter_kind)
         return {
             "database": self.store.database_healthy(),
             "adapter": {
                 "kind": configuration.runtime.adapter_kind,
-                "backend_installed": adapter_ready,
-                "detail": adapter_detail,
+                "backend_installed": adapter_capabilities["available"],
+                "detail": adapter_capabilities,
                 "dry_run": configuration.runtime.dry_run,
             },
             "model": {
@@ -77,6 +80,53 @@ class OperationsService:
             },
             "whitelist_configured": bool(configuration.whitelist),
         }
+
+    def adapter_capabilities(self, adapter_kind: str | None = None) -> dict[str, object]:
+        """Return an import-only capability report that never attaches to WeChat."""
+
+        selected = adapter_kind or self.store.load_configuration().runtime.adapter_kind
+        if selected == "fake":
+            return {
+                "backend_name": "in-memory",
+                "backend_version": None,
+                "available": True,
+                "supports_polling": True,
+                "supports_callback_listener": False,
+                "supports_exact_chat": True,
+                "supports_stable_message_id": True,
+                "supports_online_probe": False,
+                "active_mode": "polling",
+                "wechat_version": None,
+                "fallback_reason": None,
+            }
+        if selected != "windows_wechat_ui":
+            return {
+                "backend_name": selected,
+                "available": False,
+                "active_mode": "unavailable",
+                "fallback_reason": "unknown_adapter_kind",
+            }
+        return probe_windows_backend().as_dict()
+
+    def compatibility_check(self, conversation: str | None = None) -> dict[str, object]:
+        """Run an explicit zero-send Windows 4.1 probe while runtime stays paused."""
+
+        self.runner.stop()
+        self.control.set_paused(True)
+        configuration = self.store.load_configuration()
+        if conversation is not None and conversation not in configuration.whitelist:
+            raise ValueError("compatibility conversation must be in the exact whitelist")
+        adapter = WindowsWeChatAdapter(
+            WindowsWeChatSettings(
+                window_title=configuration.runtime.window_title,
+                whitelist=configuration.whitelist,
+                enable_live_send=False,
+            )
+        )
+        try:
+            return adapter.compatibility_report(conversation)
+        finally:
+            adapter.close()
 
     def start(self) -> bool:
         configuration = self.store.load_configuration()
@@ -290,15 +340,9 @@ class OperationsService:
             return True, "fake adapter selected"
         if adapter_kind != "windows_wechat_ui":
             return False, "unknown adapter kind"
-        try:
-            from wechat_autoreply.adapters.windows_wechat import _prepare_comtypes_generation_cache
-
-            _prepare_comtypes_generation_cache()
-            import comtypes  # noqa: F401
-            from wxauto4 import WeChat  # noqa: F401
-        except Exception as error:  # import probes must never initialize or break the GUI
-            return False, type(error).__name__
-        return True, "wxauto4 and comtypes imported; WeChat was not attached"
+        capabilities = probe_windows_backend()
+        detail = capabilities.fallback_reason or capabilities.active_mode
+        return capabilities.available, detail
 
 
 def _model_to_dict(profile, *, credential_available: bool) -> dict[str, object]:

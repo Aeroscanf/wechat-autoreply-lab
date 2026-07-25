@@ -17,11 +17,16 @@ class RecordingRuntime:
     def run_once(self) -> None:
         self.observed.set()
 
+    def close(self) -> None:
+        self.closed = True
+
 
 def test_runner_allows_one_worker_and_pauses_before_stop(tmp_path) -> None:
     observed = Event()
     control = RuntimeControl(tmp_path / "control.json")
-    runner = LocalRuntimeRunner(lambda: RecordingRuntime(observed), control)
+    runtime = RecordingRuntime(observed)
+    runtime.closed = False
+    runner = LocalRuntimeRunner(lambda: runtime, control)
 
     assert runner.start()
     assert not runner.start()
@@ -30,3 +35,4 @@ def test_runner_allows_one_worker_and_pauses_before_stop(tmp_path) -> None:
 
     assert runner.stop()
     assert runner.status().paused
+    assert runtime.closed

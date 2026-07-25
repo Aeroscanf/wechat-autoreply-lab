@@ -6,7 +6,7 @@ import json
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, Qt, QTimer
+from PySide6.QtCore import QEvent, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QAction, QCloseEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -43,6 +43,22 @@ from wechat_autoreply.desktop.migration import MigrationResult, migrate_legacy_d
 from wechat_autoreply.desktop.paths import ApplicationPaths
 
 
+class _CompatibilityThread(QThread):
+    completed = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, service: OperationsService, conversation: str | None) -> None:
+        super().__init__()
+        self._service = service
+        self._conversation = conversation
+
+    def run(self) -> None:
+        try:
+            self.completed.emit(self._service.compatibility_check(self._conversation))
+        except Exception as error:
+            self.failed.emit(str(error))
+
+
 class MainWindow(QMainWindow):
     """Desktop management window that never controls WeChat during construction."""
 
@@ -59,6 +75,8 @@ class MainWindow(QMainWindow):
         self.migration = migration
         self._exit_requested = False
         self._rule_names: list[str] = []
+        self._compatibility_thread: _CompatibilityThread | None = None
+        self._compatibility_report: dict[str, object] | None = None
         self.setWindowTitle("微信自动回复实验室")
         self.resize(1120, 780)
         self.setStatusBar(QStatusBar(self))
@@ -331,6 +349,25 @@ class MainWindow(QMainWindow):
         choose.clicked.connect(self._choose_legacy_database)
         migration_layout.addWidget(choose)
         layout.addWidget(migration)
+        compatibility = QGroupBox("微信 4.1 兼容性检查（零发送）")
+        compatibility_layout = QVBoxLayout(compatibility)
+        self.adapter_capabilities = QPlainTextEdit(readOnly=True)
+        self.adapter_capabilities.setMaximumHeight(150)
+        compatibility_layout.addWidget(self.adapter_capabilities)
+        controls = QHBoxLayout()
+        self.compatibility_conversation = QComboBox()
+        self.compatibility_conversation.addItem("仅基础检查，不切换会话", None)
+        controls.addWidget(self.compatibility_conversation)
+        self.compatibility_button = QPushButton("运行兼容性检查")
+        self.compatibility_button.clicked.connect(self._run_compatibility)
+        controls.addWidget(self.compatibility_button)
+        export = QPushButton("导出脱敏 JSON")
+        export.clicked.connect(self._export_compatibility)
+        controls.addWidget(export)
+        compatibility_layout.addLayout(controls)
+        self.compatibility_result = QPlainTextEdit(readOnly=True)
+        compatibility_layout.addWidget(self.compatibility_result)
+        layout.addWidget(compatibility)
         layout.addStretch()
         return tab
 
@@ -364,12 +401,17 @@ class MainWindow(QMainWindow):
     def quit_safely(self) -> None:
         self._exit_requested = True
         self.service.stop()
+        if self._compatibility_thread is not None:
+            self._compatibility_thread.wait(12_000)
         self.tray.hide()
         QApplication.instance().quit()
 
     def _populate_dashboard(self, status: dict[str, object], health: dict[str, object]) -> None:
         self.status_summary.setPlainText(json.dumps(status, ensure_ascii=False, indent=2))
         self.health_summary.setPlainText(json.dumps(health, ensure_ascii=False, indent=2))
+        adapter = health.get("adapter", {})
+        detail = adapter.get("detail", {}) if isinstance(adapter, dict) else {}
+        self.adapter_capabilities.setPlainText(json.dumps(detail, ensure_ascii=False, indent=2))
 
     def _populate_runtime(self, runtime: dict[str, object]) -> None:
         self.timezone_input.setText(str(runtime["timezone"]))
@@ -384,6 +426,15 @@ class MainWindow(QMainWindow):
 
     def _populate_rules(self, configuration: dict[str, object]) -> None:
         self.whitelist_input.setPlainText("\n".join(configuration["whitelist"]))
+        selected = self.compatibility_conversation.currentData()
+        self.compatibility_conversation.blockSignals(True)
+        self.compatibility_conversation.clear()
+        self.compatibility_conversation.addItem("仅基础检查，不切换会话", None)
+        for conversation in configuration["whitelist"]:
+            self.compatibility_conversation.addItem(str(conversation), str(conversation))
+        selected_index = self.compatibility_conversation.findData(selected)
+        self.compatibility_conversation.setCurrentIndex(max(selected_index, 0))
+        self.compatibility_conversation.blockSignals(False)
         rules = configuration["rules"]
         self._rule_names = [str(rule["name"]) for rule in rules]
         self.rules_table.setRowCount(len(rules))
@@ -558,6 +609,62 @@ class MainWindow(QMainWindow):
             self._show_info("迁移完成。请重启应用以加载迁移后的配置。")
         else:
             self._show_error(ValueError(result.detail or result.status))
+
+    def _run_compatibility(self) -> None:
+        if self._compatibility_thread is not None:
+            return
+        conversation = self.compatibility_conversation.currentData()
+        if conversation is not None:
+            answer = QMessageBox.question(
+                self,
+                "微信 4.1 深度检查",
+                "检查会暂停自动回复并切换可见微信窗口，但绝不会发送消息。是否继续？",
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        self.compatibility_button.setEnabled(False)
+        self.compatibility_result.setPlainText("正在检查；运行器已安全暂停……")
+        thread = _CompatibilityThread(self.service, conversation)
+        thread.completed.connect(self._compatibility_finished)
+        thread.failed.connect(self._compatibility_failed)
+        thread.finished.connect(thread.deleteLater)
+        self._compatibility_thread = thread
+        thread.start()
+
+    def _compatibility_finished(self, report: object) -> None:
+        assert isinstance(report, dict)
+        self._compatibility_report = report
+        self.compatibility_result.setPlainText(json.dumps(report, ensure_ascii=False, indent=2))
+        self._compatibility_thread = None
+        self.compatibility_button.setEnabled(True)
+        self.statusBar().showMessage("兼容性检查完成；运行器保持暂停。", 6000)
+        self.refresh()
+
+    def _compatibility_failed(self, detail: str) -> None:
+        self._compatibility_thread = None
+        self.compatibility_button.setEnabled(True)
+        self.compatibility_result.setPlainText(
+            json.dumps({"compatible": False, "error": detail}, ensure_ascii=False, indent=2)
+        )
+        self._show_error(RuntimeError(detail))
+
+    def _export_compatibility(self) -> None:
+        if self._compatibility_report is None:
+            self._show_error(ValueError("请先运行兼容性检查"))
+            return
+        target, _ = QFileDialog.getSaveFileName(
+            self,
+            "导出脱敏兼容性报告",
+            str(self.paths.logs_directory / "wechat-4.1-compatibility.json"),
+            "JSON (*.json)",
+        )
+        if not target:
+            return
+        Path(target).write_text(
+            json.dumps(self._compatibility_report, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        self.statusBar().showMessage("脱敏兼容性报告已导出。", 6000)
 
     def _perform(
         self,

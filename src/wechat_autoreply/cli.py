@@ -66,8 +66,22 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             print(json.dumps(service.health(), ensure_ascii=False, indent=2))
             return 0
+        if args.command == "compat-check":
+            service = OperationsService(
+                database_path=args.database_path,
+                control_path=args.control_path,
+            )
+            report = service.compatibility_check(args.conversation)
+            rendered = json.dumps(report, ensure_ascii=False, indent=2)
+            if args.output:
+                Path(args.output).write_text(rendered + "\n", encoding="utf-8")
+            if args.json_output:
+                print(rendered)
+            else:
+                _print_compatibility_report(report)
+            return 0 if report["compatible"] else 1
         return _run(args)
-    except ConfigurationError as error:
+    except (ConfigurationError, ValueError) as error:
         parser.error(str(error))
     except KeyboardInterrupt:
         print("\n已安全停止。")
@@ -88,13 +102,19 @@ def _run(args: argparse.Namespace) -> int:
         control=RuntimeControl(args.control_path),
     )
     if args.once:
-        _print_cycle(runtime.run_once())
-        return 0
+        try:
+            _print_cycle(runtime.run_once())
+            return 0
+        finally:
+            runtime.close()
 
     print("本地助手已启动。按 Ctrl+C 停止；使用 `pause` 命令可立即暂停后续发送。")
-    while True:
-        _print_cycle(runtime.run_once())
-        time.sleep(settings.runtime.poll_interval_seconds)
+    try:
+        while True:
+            _print_cycle(runtime.run_once())
+            time.sleep(settings.runtime.poll_interval_seconds)
+    finally:
+        runtime.close()
 
 
 def _build_adapter(settings):
@@ -122,6 +142,18 @@ def _print_cycle(result) -> None:
             ensure_ascii=False,
         )
     )
+
+
+def _print_compatibility_report(report: dict[str, object]) -> None:
+    capabilities = report["capabilities"]
+    checks = report["checks"]
+    print(f"WeChat 4.1 compatibility: {'PASS' if report['compatible'] else 'FAIL'}")
+    print(f"WeChat version: {report['wechat_version'] or 'unknown'}")
+    print(f"Receive mode: {capabilities['active_mode']}")
+    if capabilities.get("fallback_reason"):
+        print(f"Fallback: {capabilities['fallback_reason']}")
+    for name, value in checks.items():
+        print(f"{name}: {value}")
 
 
 def _load_dotenv(path: str | Path) -> None:
@@ -194,4 +226,16 @@ def _build_parser() -> argparse.ArgumentParser:
     diagnose = subparsers.add_parser("diagnose", help="show local configuration health")
     diagnose.add_argument("--database-path", default=str(application_paths.database_path))
     diagnose.add_argument("--control-path", default=str(application_paths.control_path))
+    compatibility = subparsers.add_parser(
+        "compat-check",
+        help="run a zero-send WeChat 4.1 compatibility check",
+    )
+    compatibility.add_argument("--database-path", default=str(application_paths.database_path))
+    compatibility.add_argument("--control-path", default=str(application_paths.control_path))
+    compatibility.add_argument(
+        "--conversation",
+        help="optional exact allowlisted conversation for the visible deep check",
+    )
+    compatibility.add_argument("--json", action="store_true", dest="json_output")
+    compatibility.add_argument("--output", help="explicit path for a redacted JSON report")
     return parser

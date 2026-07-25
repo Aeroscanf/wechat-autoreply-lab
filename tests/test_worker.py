@@ -53,3 +53,20 @@ def test_worker_rechecks_pause_before_sending(tmp_path) -> None:
 
     assert result[0].outcome == "paused_before_send"
     assert not adapter.dry_run_attempts
+
+
+def test_worker_pauses_owner_after_adapter_failure(tmp_path) -> None:
+    class FailingAdapter:
+        def poll_unread(self):
+            raise TimeoutError("UI command timed out")
+
+    failures = []
+    worker = AutoReplyWorker(
+        adapter=FailingAdapter(),
+        reply_engine=ReplyEngine(whitelist=["Test"]),
+        store=SQLiteStateStore(tmp_path / "state.sqlite"),
+        adapter_failed=lambda: failures.append(True),
+    )
+
+    assert worker.poll_once() == ()
+    assert failures == [True]

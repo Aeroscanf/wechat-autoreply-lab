@@ -47,3 +47,30 @@ def test_maintenance_commands_default_to_portable_data_directory(monkeypatch) ->
 
     assert args.database_path == str(ApplicationPaths.default().database_path)
     assert args.control_path == str(ApplicationPaths.default().control_path)
+
+
+def test_compatibility_command_outputs_redacted_json(tmp_path, capsys, monkeypatch) -> None:
+    report = {
+        "compatible": True,
+        "wechat_version": "4.1.2.3",
+        "capabilities": {"active_mode": "polling_fallback", "fallback_reason": "no_callback"},
+        "checks": {"send_attempted": False},
+    }
+    monkeypatch.setattr(
+        "wechat_autoreply.application.console_service.OperationsService.compatibility_check",
+        lambda _self, _conversation: report,
+    )
+
+    result = main(
+        [
+            "compat-check",
+            "--database-path",
+            str(tmp_path / "console.db"),
+            "--control-path",
+            str(tmp_path / "control.json"),
+            "--json",
+        ]
+    )
+
+    assert result == 0
+    assert '"send_attempted": false' in capsys.readouterr().out
